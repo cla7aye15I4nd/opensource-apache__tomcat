@@ -66,6 +66,9 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      */
     protected static final StringManager sm = StringManager.getManager(WsRemoteEndpointImplBase.class);
 
+    // Limit automatic Pongs that can be queued behind a peer that is not reading.
+    private static final int MAX_PENDING_PONGS = 8;
+
     /**
      * Default constructor.
      */
@@ -85,6 +88,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     protected final Semaphore messagePartInProgress = new Semaphore(1);
     private final Queue<MessagePart> messagePartQueue = new ArrayDeque<>();
     private final Object messagePartLock = new Object();
+    private final AtomicInteger pendingPongs = new AtomicInteger();
 
     // State
     private volatile boolean closed = false;
@@ -269,6 +273,28 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.tooMuchData"));
         }
         sendMessageBlock(Constants.OPCODE_PONG, applicationData, true);
+    }
+
+
+    /**
+     * Respond to an incoming Ping without blocking the read thread. The caller owns the payload until the send
+     * completes. If the peer cannot drain Pongs, close the connection rather than accumulate an unbounded queue.
+     */
+    void sendPongAsync(ByteBuffer payload) {
+        if (pendingPongs.incrementAndGet() > MAX_PENDING_PONGS) {
+            pendingPongs.decrementAndGet();
+            IOException failure = new IOException("Too many pending WebSocket Pongs");
+            writeFailed(failure);
+            closeSession(failure.getMessage());
+            return;
+        }
+        startMessage(Constants.OPCODE_PONG, payload, true, result -> {
+            pendingPongs.decrementAndGet();
+            if (!result.isOK()) {
+                writeFailed(result.getException());
+                closeSession(result.getException().getMessage());
+            }
+        });
     }
 
 
