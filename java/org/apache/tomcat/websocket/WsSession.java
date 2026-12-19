@@ -569,6 +569,11 @@ public class WsSession implements Session {
     }
 
 
+    void sendPongAsync(ByteBuffer payload) throws IOException {
+        wsRemoteEndpoint.sendPongAsync(payload);
+    }
+
+
     @Override
     public void close() throws IOException {
         close(new CloseReason(CloseCodes.NORMAL_CLOSURE, ""));

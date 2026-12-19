@@ -387,7 +387,10 @@ public abstract class WsFrameBase {
         } else if (opCode == Constants.OPCODE_PING) {
             if (wsSession.isOpen()) {
                 try {
-                    wsSession.getBasicRemote().sendPong(controlBufferBinary);
+                    // The control buffer is reused for the next frame. An asynchronous send must own its payload.
+                    ByteBuffer payload = ByteBuffer.allocate(controlBufferBinary.remaining());
+                    payload.put(controlBufferBinary).flip();
+                    wsSession.sendPongAsync(payload);
                 } catch (IllegalStateException | EOFException e) {
                     // IllegalStateException - wsSession started to close while pong was being prepared
                     // EOFException - wsSession closed while pong was being prepared

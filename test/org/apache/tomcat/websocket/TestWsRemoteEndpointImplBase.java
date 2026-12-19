@@ -101,6 +101,44 @@ public class TestWsRemoteEndpointImplBase {
     }
 
     @Test
+    public void testAutomaticPongsRetainOrder() {
+        TestEndpoint endpoint = newEndpoint();
+        endpoint.sendPongAsync(ByteBuffer.wrap(new byte[] { 1 }));
+        endpoint.sendPongAsync(ByteBuffer.wrap(new byte[] { 2 }));
+        Assert.assertEquals(2, endpoint.written.size());
+        Assert.assertArrayEquals(new byte[] { 1 }, endpoint.written.get(0));
+        Assert.assertArrayEquals(new byte[] { 2 }, endpoint.written.get(1));
+        Assert.assertNull(endpoint.getWriteFailure());
+    }
+
+
+    @Test
+    public void testAutomaticPongsDoNotBlockOrQueueWithoutBound() {
+        TestEndpoint endpoint = newEndpoint(newSessionExpectingClose());
+        endpoint.stallWrites = true;
+        for (int i = 0; i < 8; i++) {
+            endpoint.sendPongAsync(ByteBuffer.wrap(new byte[] { (byte) i }));
+        }
+        // No write has completed, but none of the calls above should block. The next Ping must
+        // close the session rather than allowing an unlimited queue of pending Pongs.
+        Assert.assertEquals(1, endpoint.written.size());
+        endpoint.sendPongAsync(ByteBuffer.wrap(new byte[] { 9 }));
+        Assert.assertNotNull(endpoint.getWriteFailure());
+        EasyMock.verify(endpoint.getSession());
+    }
+
+
+    @Test
+    public void testAutomaticPongWriteFailureClosesSession() {
+        TestEndpoint endpoint = newEndpoint(newSessionExpectingClose());
+        endpoint.failWrites = true;
+        endpoint.sendPongAsync(ByteBuffer.wrap(new byte[] { 1 }));
+        Assert.assertNotNull(endpoint.getWriteFailure());
+        EasyMock.verify(endpoint.getSession());
+    }
+
+
+    @Test
     public void testAsyncSendFailureClosesSession() throws Exception {
         TestEndpoint endpoint = newEndpoint(newSessionExpectingClose());
         endpoint.failWrites = true;
@@ -1240,6 +1278,7 @@ public class TestWsRemoteEndpointImplBase {
         private final List<byte[]> written = new ArrayList<>();
         private final ReentrantLock lock = new ReentrantLock();
         private volatile boolean failWrites = false;
+        private volatile boolean stallWrites = false;
         volatile int failWriteNumber = -1;
         volatile int closeCount = 0;
         private volatile boolean asyncCompletion = false;
@@ -1255,6 +1294,9 @@ public class TestWsRemoteEndpointImplBase {
             byte[] bytes = new byte[payload.remaining()];
             payload.get(bytes);
             written.add(bytes);
+            if (stallWrites) {
+                return;
+            }
             boolean fail = failWrites || written.size() == failWriteNumber;
             SendResult result = fail
                     ? new SendResult(getSession(), new IOException("Simulated write failure"))

@@ -28,13 +28,14 @@ import java.util.zip.Deflater;
 
 import jakarta.websocket.Extension.Parameter;
 import jakarta.websocket.MessageHandler;
-import jakarta.websocket.RemoteEndpoint;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
+import org.easymock.Capture;
+import org.easymock.CaptureType;
 import org.easymock.EasyMock;
 
 public class TestWsFrame {
@@ -77,6 +78,26 @@ public class TestWsFrame {
 
 
     @Test
+    public void testAutomaticPongCopiesPayload() throws Exception {
+        WsSession wsSession = EasyMock.createNiceMock(WsSession.class);
+        Capture<ByteBuffer> payloads = Capture.newInstance(CaptureType.ALL);
+        EasyMock.expect(wsSession.isOpen()).andReturn(true).times(2);
+        wsSession.sendPongAsync(EasyMock.capture(payloads));
+        EasyMock.expectLastCall().times(2);
+        EasyMock.replay(wsSession);
+
+        TestFrame frame = new TestFrame(wsSession);
+        frame.process(new byte[] { (byte) 0x89, 1, 42 });
+        frame.process(new byte[] { (byte) 0x89, 1, 43 });
+
+        Assert.assertEquals(2, payloads.getValues().size());
+        Assert.assertEquals(42, payloads.getValues().get(0).get() & 0xFF);
+        Assert.assertEquals(43, payloads.getValues().get(1).get() & 0xFF);
+        EasyMock.verify(wsSession);
+    }
+
+
+    @Test
     public void testAutomaticPongAfterCloseStarted() throws Exception {
         doTestAutomaticPongFailure(new IllegalStateException(), true, true);
     }
@@ -115,13 +136,11 @@ public class TestWsFrame {
     private static void doTestAutomaticPongFailure(Exception failure, boolean closing, boolean swallowed)
             throws Exception {
         WsSession wsSession = EasyMock.createNiceMock(WsSession.class);
-        RemoteEndpoint.Basic basicRemote = EasyMock.createMock(RemoteEndpoint.Basic.class);
         EasyMock.expect(Boolean.valueOf(wsSession.isOpen())).andReturn(Boolean.TRUE);
-        EasyMock.expect(wsSession.getBasicRemote()).andReturn(basicRemote);
-        basicRemote.sendPong(EasyMock.anyObject(ByteBuffer.class));
+        wsSession.sendPongAsync(EasyMock.anyObject(ByteBuffer.class));
         EasyMock.expectLastCall().andThrow(failure);
         EasyMock.expect(Boolean.valueOf(wsSession.isClosing())).andStubReturn(Boolean.valueOf(closing));
-        EasyMock.replay(wsSession, basicRemote);
+        EasyMock.replay(wsSession);
 
         TestFrame frame = new TestFrame(wsSession);
         if (swallowed) {
@@ -135,7 +154,7 @@ public class TestWsFrame {
             }
         }
 
-        EasyMock.verify(wsSession, basicRemote);
+        EasyMock.verify(wsSession);
     }
 
 
